@@ -1,0 +1,35 @@
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# IDE and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local configuration
+.env
+.env.*
+
+# Downloaded data and model outputs
+data/
+.cache/
+.huggingface/
+artifacts/runs/*
+!artifacts/runs/.gitkeep
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+pytorch_model*.bin

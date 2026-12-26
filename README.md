@@ -4,7 +4,7 @@ A deep learning mini-project comparing Lead-3, an LSTM with attention, and a fin
 
 ## Project status
 
-Repository skeleton. Implementation, training, evaluation and the Gradio demo are planned in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). The module files are placeholders.
+Data preparation and exploratory analysis are implemented. Model training, evaluation and the Gradio demo remain planned in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
 ## Layout
 
@@ -87,3 +87,42 @@ uv sync --locked
 To add a dependency, use `uv add PACKAGE_NAME` and commit the updated `pyproject.toml` and `uv.lock` together. If `--locked` reports an outdated lockfile, check whether the dependency changes were committed together.
 
 Large datasets and checkpoints are excluded from Git. Before submission, provide the trained weights separately with retrieval instructions and checksums.
+
+## Prepare and explore data
+
+After `uv sync --locked`, run from the repository root.
+
+```bash
+uv run --locked python -m textsummarizationnn.data --dataset cnn_dailymail --limit 6000 --seed 42
+uv run --locked python -m textsummarizationnn.data --dataset xsum --limit 6000 --seed 42
+uv run --locked python -m unittest discover -s tests
+```
+
+The first preparation downloads the selected dataset from Hugging Face and needs internet access and disk space. Each run samples the official training pool, removes empty and duplicate articles, then uses scikit-learn for an 80/10/10 split. This is a custom split and differs from the official benchmark. Counts can vary slightly after cleaning and rounding.
+
+Prepared text is written to `data/<dataset>/`, shared IDs and the dataset revision to `artifacts/splits/<dataset>.json`, and training-only statistics and length plots to `reports/<dataset>/`. All models should use `load_split` from `textsummarizationnn.data`. Preparing again overwrites the local split files and manifest. Commit the manifest to share the split and keep the generated text local. Review dataset terms before redistributing content.
+
+## Lead-3 baseline
+
+Install NLTK's English sentence tokenizer data once:
+
+```bash
+uv run python -c "import nltk; nltk.download('punkt_tab')"
+```
+
+Generate validation and test baseline predictions from the saved full splits:
+
+```bash
+uv run --locked python -m textsummarizationnn.models --dataset cnn_dailymail --split validation
+uv run --locked python -m textsummarizationnn.models --dataset cnn_dailymail --split test
+```
+
+Predictions are written to `artifacts/runs/cnn_dailymail/` as JSONL rows with the shared record ID, reference and Lead-3 summary.
+
+The CNN/DailyMail parquet shards are expected in `data/`: three `train-*-of-*.parquet` files, one validation file and one test file. The command reads those local files directly and does not contact Hugging Face:
+
+```bash
+uv run --locked python -m textsummarizationnn.data --dataset cnn_dailymail --parquet-dir data
+```
+
+The loader uses all rows in each downloaded partition as provided. The three train shards are the training split, the validation parquet is validation, and the test parquet is test. No resampling or repartitioning occurs. Empty rows are reported and skipped. The manifest records the source filenames and retained counts. Keep the large source files local because `data/` is excluded from Git.

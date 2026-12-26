@@ -1,0 +1,18 @@
+{
+  "count": 287113,
+  "length_unit": "whitespace-separated words",
+  "source": {
+    "min": 8,
+    "max": 2347,
+    "mean": 691.8703263175126,
+    "median": 632
+  },
+  "reference": {
+    "min": 4,
+    "max": 1296,
+    "mean": 51.574101486174435,
+    "median": 48
+  },
+  "mean_compression_ratio": 14.802579669811983,
+  "replacement_character_records": 12
+}

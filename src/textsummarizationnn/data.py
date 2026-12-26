@@ -1,1 +1,1 @@
-"""Dataset loading, preprocessing and shared seeded splits (to be implemented)."""
+"""Prepare shared, reproducible news splits and exploratory reports."""

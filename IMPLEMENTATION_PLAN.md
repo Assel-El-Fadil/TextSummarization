@@ -50,11 +50,11 @@ Move the existing CUDA diagnostic into `main.py` and point the project script en
 
 ### 4.1 Establish the data protocol
 
-1. Load `cnn_dailymail` with configuration `3.0.0` and `xsum` through Hugging Face Datasets. Inspect actual columns and available official splits. CNN/DailyMail commonly uses `article`, `highlights`, `id`; XSum commonly uses `document`, `summary`, `id`.
+1. Load the manually downloaded CNN/DailyMail parquet shards locally from `data/`. Read all three train shards and the validation and test shards with Hugging Face Datasets' local parquet reader. CNN/DailyMail uses `article`, `highlights`, and `id`.
 2. Normalize these into `id`, `source`, `reference`, `dataset`, `split`. Preserve original text and punctuation for evaluation. Remove empty sources or references and log counts.
-3. For each dataset, take one source pool, such as the official training split. If needed, sample a smaller pool reproducibly with seed 42. Split the same pool using `sklearn.model_selection.train_test_split`. This custom split differs from the official benchmark test split.
-4. Use 80% training, 10% validation and 10% testing. First call `train_test_split(records, test_size=0.20, random_state=42)` to obtain training and holdout. Then call `train_test_split(holdout, test_size=0.50, random_state=42)` to obtain validation and test. Keep each ID, source and reference together in one record.
-5. Save the split IDs, dataset revision, seed, percentages, counts and length distributions. Assert that the three ID sets are disjoint and cover the selected pool. Check duplicate source text across splits. Every model must load these same saved splits. Choose pool size after a throughput benchmark and use small training and validation subsets for smoke tests.
+3. Use all downloaded local parquet rows in their supplied partitions. The three train shards form training, the validation parquet forms validation, and the test parquet forms test. Do not sample or repartition. This preserves the official split protocol.
+4. Keep the supplied train, validation and test partitions intact. Keep each ID, source and reference together in one record.
+5. Save split IDs, local parquet filenames, row counts and length distributions. Assert split IDs do not overlap. Every model must load these same saved splits. For smoke tests, select small subsets at training time without changing the saved full manifests.
 6. Inspect a handful of examples for reference style and length. XSum is typically one sentence and more abstractive, so report its results separately.
 
 ### 4.2 Exploratory analysis and preprocessing
@@ -66,14 +66,14 @@ Move the existing CUDA diagnostic into `main.py` and point the project script en
 
 ### 4.3 Implement Lead-3
 
-1. Install and document the NLTK sentence tokenizer resources needed by the pinned version. Download resources during setup, with a clear error if absent.
-2. Split the original article into sentences and join the first three. Return all available sentences if fewer than three exist.
-3. Use the full source text for the proposal's standard Lead-3 baseline. Record that neural models use a 512-token input limit. Optionally add a separately labeled input-limited Lead-3 comparison if truncation materially affects results.
-4. Generate validation predictions first. After settings are frozen, generate predictions on the shared test IDs. Save a shared JSONL comparison with ID, reference, and one prediction field per model. Individual model outputs may be saved temporarily for debugging.
-5. Unit-test empty input, abbreviations, punctuation and short articles.
+1. Use NLTK sentence tokenization and install its English `punkt_tab` data once.
+2. Split each article into sentences and join the first three. Return all available sentences for articles with fewer than three.
+3. Apply Lead-3 to the full original article and preserve punctuation and casing.
+4. Generate validation and test predictions from the exact saved official partitions. Save JSONL records with shared ID, reference and Lead-3 prediction so later model outputs can be aligned for comparison.
+5. Test empty input, short articles, punctuation, and selecting exactly three sentences.
 
-**Exit criteria:** A repeatable prepare command produces validated manifests and Lead-3 predictions on the shared validation subset.
-
+**Exit criteria:** Validation and test predictions exist for the full saved splits and every output ID matches its source record.
+ 
 ## 5. Phase 2 — LSTM and T5
 
 ### 5.1 Build the LSTM with attention

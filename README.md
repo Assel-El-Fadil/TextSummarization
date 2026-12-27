@@ -119,6 +119,31 @@ uv run --locked python -m textsummarizationnn.models --dataset cnn_dailymail --s
 
 Predictions are written to `artifacts/runs/cnn_dailymail/` as JSONL rows with the shared record ID, reference and Lead-3 summary.
 
+## LSTM with attention
+
+The default is a reproducible 30,000-record subset drawn from the full training split. Validation and test remain unchanged. The command plots training and validation loss after training and prints the article, model summary, and reference for validation item 1. Choose another item with the zero-based `--example-index` option.
+
+```bash
+uv run --locked textsummarizationnn --dataset cnn_dailymail --epochs 1 --train-records 128 --batch-size 8 --example-index 15
+```
+
+Train on the full training and validation splits with the planned defaults:
+
+```bash
+uv run --locked textsummarizationnn --dataset cnn_dailymail --example-index 15
+```
+
+Training writes `best.pt`, `latest.pt`, and a `final.pt` copy of the best validation checkpoint, plus `vocab.json`, per-epoch loss history, and `learning_curves.png` under `artifacts/runs/cnn_dailymail/lstm/`. Inference loads `final.pt`. Use `--no-show` to save the chart without opening a plot window. Generate LSTM predictions using the saved checkpoint:
+
+Using the observed full-split timing of 6–8 hours per epoch, 30,000 records are estimated at roughly 40–50 minutes per epoch if runtime scales approximately with record count. The estimate needs confirmation from the first subset epoch.
+
+The training and validation loops show batch-level progress bars with current epoch and total epochs. Full training uses about 8,973 batches per epoch at batch size 32 on the current 287,113-record training split.
+
+```bash
+uv run --locked python -m textsummarizationnn.models --predict-lstm --dataset cnn_dailymail --split validation
+uv run --locked python -m textsummarizationnn.models --predict-lstm --dataset cnn_dailymail --split test
+```
+
 The CNN/DailyMail parquet shards are expected in `data/`: three `train-*-of-*.parquet` files, one validation file and one test file. The command reads those local files directly and does not contact Hugging Face:
 
 ```bash

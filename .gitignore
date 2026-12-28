@@ -1,7 +1,9 @@
 # Python environments and caches
 .venv/
 venv/
+env/
 __pycache__/
+**/__pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
@@ -11,6 +13,16 @@ htmlcov/
 *.egg-info/
 build/
 dist/
+.tox/
+.nox/
+
+# Logs and experiment tracking
+*.log
+logs/
+wandb/
+mlruns/
+lightning_logs/
+events.out.tfevents.*
 
 # IDE and OS files
 .idea/
@@ -25,11 +37,23 @@ Thumbs.db
 # Downloaded data and model outputs
 data/
 .cache/
+**/.cache/
 .huggingface/
+.nltk_data/
+nltk_data/
 artifacts/runs/*
 !artifacts/runs/.gitkeep
 *.pt
 *.pth
 *.ckpt
+*.bin
 *.safetensors
-pytorch_model*.bin
+*.onnx
+*.engine
+
+# Generated predictions and local dataset metadata
+artifacts/predictions/
+reports/*/exploration.json
+
+# Windows download metadata
+*:Zone.Identifier

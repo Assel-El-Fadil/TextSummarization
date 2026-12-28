@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 
 from .data import load_split
-from .models import select_device, summarize_lstm, train_lstm
+from .models import select_device, summarize_lstm, tokenize, train_lstm
 
 
 def plot_history(history_path, output_path, show=True):
@@ -37,7 +37,7 @@ def plot_history(history_path, output_path, show=True):
     return output_path
 
 
-def show_validation_example(dataset, index, root=Path("."), device_name="cuda"):
+def show_validation_example(dataset, index, root=Path("."), device_name="cuda", vocab=None):
     records = load_split(dataset, "validation", root)
     if not records:
         raise ValueError("The validation split is empty")
@@ -45,12 +45,42 @@ def show_validation_example(dataset, index, root=Path("."), device_name="cuda"):
         raise IndexError(f"Validation index must be between 0 and {len(records) - 1}")
     row = records[index]
     prediction = summarize_lstm(row["source"], dataset, root, device_name=device_name)
+    source_tokens = tokenize(row["source"])
+    unseen = sum(token not in vocab for token in source_tokens) if vocab else 0
+    unseen_rate = unseen / max(len(source_tokens), 1)
     print(f"Validation example {index + 1} of {len(records)}")
     print(f"ID: {row['id']}")
     print("\nARTICLE\n" + row["source"])
     print("\nLSTM SUMMARY\n" + prediction)
     print("\nREFERENCE SUMMARY\n" + row["reference"])
+    print(f"\nVocabulary coverage: {len(source_tokens) - unseen}/{len(source_tokens)} article tokens "
+          f"known ({unseen} unknown, {unseen_rate:.1%} unknown)")
     return row, prediction
+
+
+def validation_review_loop(dataset, initial_index=1, root=Path("."), device_name="cuda"):
+    records = load_split(dataset, "validation", root)
+    vocab_path = root / "artifacts" / "runs" / dataset / "lstm" / "vocab.json"
+    vocab = json.loads(vocab_path.read_text(encoding="utf-8"))
+    show_validation_example(dataset, initial_index - 1, root, device_name, vocab)
+    while True:
+        try:
+            answer = input(f"Validation example index (1-{len(records)}, 0 to quit): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nExiting validation review.")
+            break
+        try:
+            index = int(answer)
+        except ValueError:
+            print("Enter a whole-number index, or 0 to quit.")
+            continue
+        if index == 0:
+            print("Exiting validation review.")
+            break
+        if not 1 <= index <= len(records):
+            print(f"Index must be between 1 and {len(records)}.")
+            continue
+        show_validation_example(dataset, index - 1, root, device_name, vocab)
 
 
 def main():
@@ -60,11 +90,11 @@ def main():
     parser.add_argument("--train-records", type=int, default=30000,
                         help="Seeded subset from the full train split. Use 0 for all records.")
     parser.add_argument("--batch-size", type=int, default=128)
-    parser.add_argument("--source-max", type=int, default=256)
+    parser.add_argument("--source-max", type=int, default=400)
     parser.add_argument("--target-max", type=int, default=64)
     parser.add_argument("--patience", type=int, default=3)
-    parser.add_argument("--example-index", type=int, default=0,
-                        help="Zero-based validation record to display after training")
+    parser.add_argument("--example-index", type=int, default=1,
+                        help="One-based validation record to display first")
     parser.add_argument("--no-show", action="store_true", help="Save the chart without opening a plot window")
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda",
                         help="Training and example inference device. CUDA is required by default.")
@@ -80,7 +110,7 @@ def main():
     chart = plot_history(run_dir / "history.json", run_dir / "learning_curves.png",
                          show=not args.no_show)
     print(f"Learning curves saved to {chart}")
-    show_validation_example(args.dataset, args.example_index, device_name=args.device)
+    validation_review_loop(args.dataset, args.example_index, device_name=args.device)
 
 
 if __name__ == "__main__":

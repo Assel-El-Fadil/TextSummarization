@@ -121,7 +121,7 @@ Predictions are written to `artifacts/runs/cnn_dailymail/` as JSONL rows with th
 
 ## LSTM with attention
 
-The default is a reproducible 30,000-record subset drawn from the full training split. Validation and test remain unchanged. The command plots training and validation loss after training and prints the article, model summary, and reference for validation item 1. Choose another item with the zero-based `--example-index` option.
+The default is a reproducible 30,000-record subset drawn from the full training split. Validation and test remain unchanged. The command plots training and validation loss after training and prints the article, model summary, reference, and source vocabulary coverage for validation item 1. It then prompts for more one-based validation indices until you enter `0`. Choose the initial item with `--example-index`.
 
 ```bash
 uv run --locked textsummarizationnn --dataset cnn_dailymail --epochs 1 --train-records 128 --batch-size 8 --example-index 15
@@ -132,6 +132,8 @@ Train on the full training and validation splits with the planned defaults:
 ```bash
 uv run --locked textsummarizationnn --dataset cnn_dailymail --example-index 15
 ```
+
+The current LSTM run uses a 30,000-token vocabulary, a 400-word source limit, and coverage loss with weight 1.0. Coverage loss penalizes attention that repeatedly assigns weight to source positions already attended during earlier summary steps. A larger source limit may increase memory use. If CUDA runs out of memory at batch size 128, restart with `--batch-size 64`.
 
 Training writes `best.pt`, `latest.pt`, and a `final.pt` copy of the best validation checkpoint, plus `vocab.json`, per-epoch loss history, and `learning_curves.png` under `artifacts/runs/cnn_dailymail/lstm/`. Inference loads `final.pt`. Use `--no-show` to save the chart without opening a plot window. Generate LSTM predictions using the saved checkpoint:
 
@@ -151,3 +153,11 @@ uv run --locked python -m textsummarizationnn.data --dataset cnn_dailymail --par
 ```
 
 The loader uses all rows in each downloaded partition as provided. The three train shards are the training split, the validation parquet is validation, and the test parquet is test. No resampling or repartitioning occurs. Empty rows are reported and skipped. The manifest records the source filenames and retained counts. Keep the large source files local because `data/` is excluded from Git.
+
+To inspect summaries from the latest fully completed LSTM epoch while training continues, run:
+
+```bash
+uv run --locked python test_latest_lstm.py
+```
+
+The reviewer loads `latest.pt` once, prints its epoch and vocabulary size, then lets you inspect validation examples until you enter `0`. The checkpoint is updated at the end of each epoch, so the in-progress epoch is not included.

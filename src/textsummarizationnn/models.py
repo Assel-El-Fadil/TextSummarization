@@ -121,12 +121,20 @@ class AttentionLSTM(nn.Module):
     def forward(self, source, lengths, target):
         encoded, state, mask = self.encode(source, lengths)
         logits = []
+        coverage = encoded.new_zeros(mask.shape, dtype=encoded.dtype)
+        coverage_sum = encoded.new_zeros(())
+        valid_steps = encoded.new_zeros(())
         token = target[:, 0]
         for step in range(1, target.shape[1]):
-            pred, state, _ = self.step(token, state, encoded, mask)
+            pred, state, attention = self.step(token, state, encoded, mask)
             logits.append(pred)
+            valid = target[:, step].ne(0)
+            overlap = torch.minimum(attention, coverage).sum(dim=1)
+            coverage_sum = coverage_sum + (overlap * valid).sum()
+            valid_steps = valid_steps + valid.sum()
+            coverage = coverage + attention * valid[:, None]
             token = target[:, step]
-        return torch.stack(logits, dim=1)
+        return torch.stack(logits, dim=1), coverage_sum / valid_steps.clamp_min(1)
 
     @torch.inference_mode()
     def generate(self, source, lengths, max_length=64):
@@ -159,9 +167,9 @@ def batchify(rows, vocab, source_max, target_max):
 
 
 def train_lstm(dataset="cnn_dailymail", root=Path("."), epochs=20, train_records=30000,
-               batch_size=128, source_max=256, target_max=64, embedding=256,
+               batch_size=128, source_max=400, target_max=64, embedding=256,
                hidden=256, dropout=0.3, lr=2e-3, patience=3, min_delta=1e-3,
-               seed=42, device_name="cuda"):
+               coverage_lambda=1.0, seed=42, device_name="cuda"):
     torch.manual_seed(seed)
     device = select_device(device_name)
     print(f"Training device: {device}" +
@@ -188,7 +196,8 @@ def train_lstm(dataset="cnn_dailymail", root=Path("."), epochs=20, train_records
     config = {"dataset": dataset, "seed": seed, "max_vocab": len(vocab),
               "source_max": source_max, "target_max": target_max, "embedding": embedding,
               "hidden": hidden, "dropout": dropout, "batch_size": batch_size, "lr": lr,
-              "device": str(device), "min_delta": min_delta}
+              "device": str(device), "min_delta": min_delta,
+              "coverage_lambda": coverage_lambda}
     best, stale = float("inf"), 0
     history = []
     for epoch in range(1, epochs + 1):
@@ -204,8 +213,9 @@ def train_lstm(dataset="cnn_dailymail", root=Path("."), epochs=20, train_records
             src, lengths, tgt = batchify(rows, vocab, source_max, target_max)
             src, lengths, tgt = src.to(device), lengths.to(device), tgt.to(device)
             optimizer.zero_grad(set_to_none=True)
-            logits = model(src, lengths, tgt)
-            loss = criterion(logits.reshape(-1, logits.shape[-1]), tgt[:, 1:].reshape(-1))
+            logits, coverage_loss = model(src, lengths, tgt)
+            cross_entropy = criterion(logits.reshape(-1, logits.shape[-1]), tgt[:, 1:].reshape(-1))
+            loss = cross_entropy + coverage_lambda * coverage_loss
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
@@ -223,8 +233,9 @@ def train_lstm(dataset="cnn_dailymail", root=Path("."), epochs=20, train_records
                 rows = validation[start:start + batch_size]
                 src, lengths, tgt = batchify(rows, vocab, source_max, target_max)
                 src, lengths, tgt = src.to(device), lengths.to(device), tgt.to(device)
-                logits = model(src, lengths, tgt)
-                loss = criterion(logits.reshape(-1, logits.shape[-1]), tgt[:, 1:].reshape(-1))
+                logits, coverage_loss = model(src, lengths, tgt)
+                cross_entropy = criterion(logits.reshape(-1, logits.shape[-1]), tgt[:, 1:].reshape(-1))
+                loss = cross_entropy + coverage_lambda * coverage_loss
                 total += loss.item() * len(rows)
                 count += len(rows)
         val_loss = total / max(count, 1)
@@ -285,18 +296,28 @@ def predict_lstm(dataset, split, root=Path("."), batch_size=32, device_name="cud
 
 
 @torch.inference_mode()
-def summarize_lstm(text, dataset="cnn_dailymail", root=Path("."), device_name="cuda"):
-    """Generate one summary with the best saved LSTM checkpoint."""
+def load_lstm_checkpoint(dataset="cnn_dailymail", root=Path("."), device_name="cuda",
+                         checkpoint_name="final.pt"):
+    """Load a saved model once for repeated interactive inference."""
     device = select_device(device_name)
-    checkpoint_path = root / "artifacts" / "runs" / dataset / "lstm" / "final.pt"
+    checkpoint_path = root / "artifacts" / "runs" / dataset / "lstm" / checkpoint_name
     if not checkpoint_path.exists():
-        checkpoint_path = checkpoint_path.with_name("best.pt")
+        if checkpoint_name == "final.pt":
+            checkpoint_path = checkpoint_path.with_name("best.pt")
+        else:
+            raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
     config, vocab = checkpoint["config"], checkpoint["vocab"]
     inverse_vocab = {i: token for token, i in vocab.items()}
     model = AttentionLSTM(len(vocab), config["embedding"], config["hidden"], config["dropout"]).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
+    return model, vocab, config, device, checkpoint
+
+
+@torch.inference_mode()
+def summarize_with_model(text, model, vocab, config, device):
+    inverse_vocab = {index: token for token, index in vocab.items()}
     ids = encode(text, vocab, config["source_max"]) or [1]
     src = torch.tensor([ids], dtype=torch.long, device=device)
     generated = model.generate(src, torch.tensor([len(ids)], device=device),
@@ -310,6 +331,14 @@ def summarize_lstm(text, dataset="cnn_dailymail", root=Path("."), device_name="c
     return " ".join(tokens)
 
 
+def summarize_lstm(text, dataset="cnn_dailymail", root=Path("."), device_name="cuda",
+                   checkpoint_name="final.pt"):
+    """Generate one summary using a saved LSTM inference checkpoint."""
+    model, vocab, config, device, _ = load_lstm_checkpoint(
+        dataset, root, device_name, checkpoint_name)
+    return summarize_with_model(text, model, vocab, config, device)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", default="cnn_dailymail")
@@ -320,7 +349,7 @@ def main():
     parser.add_argument("--train-records", type=int, default=30000,
                         help="Deterministic training subset size. Use 0 for the full training split.")
     parser.add_argument("--batch-size", type=int, default=128)
-    parser.add_argument("--source-max", type=int, default=256)
+    parser.add_argument("--source-max", type=int, default=400)
     parser.add_argument("--target-max", type=int, default=64)
     parser.add_argument("--patience", type=int, default=3)
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")

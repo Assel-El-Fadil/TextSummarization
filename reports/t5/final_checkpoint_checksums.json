@@ -1,0 +1,44 @@
+{
+  "selected_run": "lr3e4_full_ep3/best",
+  "checkpoint_path": "artifacts\\runs\\cnn_dailymail\\t5\\lr3e4_full_ep3\\best",
+  "base_model": "t5-small",
+  "base_model_hf_revision": "df1b051c49625cf57a3d0d8d3863ed4d13564fe4",
+  "base_model_hf_revision_source": "local Hugging Face cache refs/main",
+  "dataset": "cnn_dailymail",
+  "manifest_sha256": "4c785cc0d38c6988acc2c9f34de611e67ae10d70bb64e7ef748b59b7b2396feb",
+  "generation_settings": {
+    "prefix": "summarize: ",
+    "max_source_length": 512,
+    "max_new_tokens": 128,
+    "num_beams": 4,
+    "do_sample": false,
+    "length_penalty": 1.0,
+    "no_repeat_ngram_size": 0
+  },
+  "files": {
+    "config.json": {
+      "bytes": 1615,
+      "sha256": "017DC4D182ED90A06A7294B514D37D11D1BDAFA95257F4AC62DD6B6066AE08B2"
+    },
+    "generation_config.json": {
+      "bytes": 360,
+      "sha256": "A3B6641167E0B50F75E1FC8D65B1B90813236455EEB7355344593C72C77667AD"
+    },
+    "generation_settings.json": {
+      "bytes": 184,
+      "sha256": "8B4CCCB9E2AC6FB0F5B780EE66B2494D8EA85004B99583E2F4C2CD3CF256A23F"
+    },
+    "model.safetensors": {
+      "bytes": 242041896,
+      "sha256": "10296FB4E180C12F565628614B01223017ADDF2CE852831AEF3C252CDBE956D7"
+    },
+    "tokenizer.json": {
+      "bytes": 2424069,
+      "sha256": "2432E8AA83414A69884A5CBD54A68F528C042D1F30780AFFBEFCBB85091F022E"
+    },
+    "tokenizer_config.json": {
+      "bytes": 2510,
+      "sha256": "96C467ED606C29B52708C9663127937AC8B7F7856FAFE15ED7895764CBA12C50"
+    }
+  }
+}

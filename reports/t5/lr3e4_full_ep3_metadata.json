@@ -1,0 +1,135 @@
+{
+  "status": "completed",
+  "run_name": "lr3e4_full_ep3",
+  "dataset": "cnn_dailymail",
+  "model_name": "t5-small",
+  "model_revision": "unknown",
+  "manifest_path": "artifacts\\splits\\cnn_dailymail.json",
+  "manifest_sha256": "4c785cc0d38c6988acc2c9f34de611e67ae10d70bb64e7ef748b59b7b2396feb",
+  "started_at": "2026-12-28T09:08:21+00:00",
+  "finished_at": "2026-12-28T12:12:44+00:00",
+  "elapsed_seconds": 11061.99,
+  "train_elapsed_seconds": 9161.77,
+  "examples_per_sec": 50.14,
+  "peak_gpu_memory_mb": 2586.7,
+  "precision": "torch.bfloat16",
+  "config": {
+    "dataset": "cnn_dailymail",
+    "model_name": "t5-small",
+    "run_name": "lr3e4_full_ep3",
+    "epochs": 3,
+    "train_records": null,
+    "val_records": 1000,
+    "train_rouge_records": 128,
+    "micro_batch_size": 8,
+    "grad_accum": 2,
+    "eval_batch_size": 16,
+    "source_max": 512,
+    "label_max": 128,
+    "max_new_tokens": 128,
+    "num_beams": 4,
+    "length_penalty": 1.0,
+    "no_repeat_ngram_size": 0,
+    "lr": 0.0003,
+    "weight_decay": 0.01,
+    "warmup_ratio": 0.05,
+    "max_grad_norm": 1.0,
+    "patience": 3,
+    "min_delta": 0.0,
+    "eval_every_steps": 3589,
+    "seed": 42,
+    "device_name": "cuda",
+    "precision": "bf16",
+    "prefix": "summarize: ",
+    "use_stemmer": true
+  },
+  "effective_batch_size": 16,
+  "generation_settings": {
+    "prefix": "summarize: ",
+    "max_source_length": 512,
+    "max_new_tokens": 128,
+    "num_beams": 4,
+    "do_sample": false,
+    "length_penalty": 1.0,
+    "no_repeat_ngram_size": 0
+  },
+  "rouge_settings": {
+    "metrics": [
+      "rouge1",
+      "rouge2",
+      "rougeL"
+    ],
+    "use_stemmer": true,
+    "scale": "0-100"
+  },
+  "train_truncation": {
+    "source": {
+      "count": 287113,
+      "truncated": 244876,
+      "truncation_rate": 0.852890673706868,
+      "mean_tokens_before_truncation": 985.0550375636074,
+      "max_tokens_before_truncation": 5269
+    },
+    "target": {
+      "count": 287113,
+      "truncated": 14602,
+      "truncation_rate": 0.05085802454086022,
+      "mean_tokens_before_truncation": 74.6828112972941,
+      "max_tokens_before_truncation": 3151
+    }
+  },
+  "validation_truncation": {
+    "source": {
+      "count": 1000,
+      "truncated": 836,
+      "truncation_rate": 0.836,
+      "mean_tokens_before_truncation": 970.743,
+      "max_tokens_before_truncation": 2637
+    },
+    "target": {
+      "count": 1000,
+      "truncated": 88,
+      "truncation_rate": 0.088,
+      "mean_tokens_before_truncation": 83.603,
+      "max_tokens_before_truncation": 211
+    }
+  },
+  "best_checkpoint": "artifacts\\runs\\cnn_dailymail\\t5\\lr3e4_full_ep3\\best",
+  "latest_checkpoint": "artifacts\\runs\\cnn_dailymail\\t5\\lr3e4_full_ep3\\latest",
+  "best_step": 17945,
+  "best_val_rougeL": 29.22052528358282,
+  "best_metrics": {
+    "eval_index": 5,
+    "epoch": 1,
+    "step_in_epoch": 17945,
+    "global_step": 17945,
+    "train_loss": 2.000923953449651,
+    "val_loss": 1.8028417568206787,
+    "val_rouge1": 42.41195557442986,
+    "val_rouge2": 19.560418379495708,
+    "val_rougeL": 29.22052528358282,
+    "val_eval_seconds": 134.5204254000273,
+    "train_rouge_count": 128,
+    "train_rouge1": 36.61487841252015,
+    "train_rouge2": 16.26977553883681,
+    "train_rougeL": 25.545691981627545,
+    "lr": 0.00021052322853120598
+  },
+  "stopped_early": true,
+  "environment": {
+    "python": "3.13.18",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "device": "cuda",
+    "torch_cuda": "13.2",
+    "torch": "2.16.0+cu132",
+    "transformers": "5.27.1",
+    "sentencepiece": "0.2.3",
+    "tokenizers": "0.23.3",
+    "rouge_score": "0.1.2",
+    "datasets": "5.2.0",
+    "numpy": "2.5.5",
+    "gpu_name": "NVIDIA GeForce RTX 4050 Laptop GPU",
+    "gpu_total_memory_mb": 6140.5,
+    "bf16_supported": true
+  }
+}

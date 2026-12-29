@@ -116,7 +116,7 @@ class AttentionLSTM(nn.Module):
         context = torch.bmm(weights[:, None, :], encoded).squeeze(1)
         h, c = self.decoder(torch.cat((self.embedding(token), context), -1), (h, c))
         logits = self.output(self.dropout(torch.cat((h, context), -1)))
-        return logits, (h, c), weights
+        return logits, (h, c), weights, context
 
     def forward(self, source, lengths, target):
         encoded, state, mask = self.encode(source, lengths)
@@ -126,7 +126,7 @@ class AttentionLSTM(nn.Module):
         valid_steps = encoded.new_zeros(())
         token = target[:, 0]
         for step in range(1, target.shape[1]):
-            pred, state, attention = self.step(token, state, encoded, mask)
+            pred, state, attention, _ = self.step(token, state, encoded, mask)
             logits.append(pred)
             valid = target[:, step].ne(0)
             overlap = torch.minimum(attention, coverage).sum(dim=1)
@@ -143,7 +143,7 @@ class AttentionLSTM(nn.Module):
         result = []
         finished = torch.zeros_like(token, dtype=torch.bool)
         for _ in range(max_length):
-            logits, state, _ = self.step(token, state, encoded, mask)
+            logits, state, _, _ = self.step(token, state, encoded, mask)
             logits[:, :3] = -torch.inf
             token = logits.argmax(-1)
             result.append(token)
@@ -153,23 +153,102 @@ class AttentionLSTM(nn.Module):
         return torch.stack(result, 1)
 
 
-def batchify(rows, vocab, source_max, target_max):
+class PointerGeneratorLSTM(AttentionLSTM):
+    """Attention LSTM with a per-step generate/copy probability."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.p_gen = nn.Linear(self.hidden * 3 + self.embedding.embedding_dim, 1)
+
+    def pointer_step(self, token, state, encoded, mask, source_extended, output_size):
+        logits, state, attention, context = self.step(token, state, encoded, mask)
+        generation = logits.softmax(-1)
+        h, _ = state
+        embedded = self.embedding(token)
+        p_generate = torch.sigmoid(self.p_gen(torch.cat((context, h, embedded), -1)))
+        distribution = torch.zeros((token.shape[0], output_size), device=token.device)
+        distribution[:, :generation.shape[1]] = p_generate * generation
+        distribution.scatter_add_(1, source_extended, (1 - p_generate) * attention)
+        return distribution, state, attention
+
+    def forward(self, source, source_extended, lengths, target, output_size):
+        encoded, state, mask = self.encode(source, lengths)
+        distributions, coverage = [], encoded.new_zeros(mask.shape)
+        overlap_total, valid_total = encoded.new_zeros(()), encoded.new_zeros(())
+        token = target[:, 0]
+        for step in range(1, target.shape[1]):
+            distribution, state, attention = self.pointer_step(
+                token, state, encoded, mask, source_extended, output_size)
+            distributions.append(distribution)
+            valid = target[:, step].ne(0)
+            overlap_total += (torch.minimum(attention, coverage).sum(1) * valid).sum()
+            valid_total += valid.sum()
+            coverage = coverage + attention * valid[:, None]
+            token = target[:, step]
+            token = torch.where(token < self.embedding.num_embeddings, token, torch.ones_like(token))
+        return torch.stack(distributions, 1), overlap_total / valid_total.clamp_min(1)
+
+    @torch.inference_mode()
+    def generate_pointer(self, source, source_extended, lengths, max_length, output_size):
+        encoded, state, mask = self.encode(source, lengths)
+        token = torch.full((source.shape[0],), 2, dtype=torch.long, device=source.device)
+        result, finished = [], torch.zeros_like(token, dtype=torch.bool)
+        for _ in range(max_length):
+            distribution, state, _ = self.pointer_step(
+                token, state, encoded, mask, source_extended, output_size)
+            distribution[:, :3] = 0
+            token = distribution.argmax(-1)
+            result.append(token)
+            finished |= token.eq(3)
+            if finished.all():
+                break
+            token = torch.where(token < self.embedding.num_embeddings, token,
+                                torch.ones_like(token))
+        return torch.stack(result, 1)
+
+
+def batchify(rows, vocab, source_max, target_max, pointer=False):
     sources = [encode(r["source"], vocab, source_max) or [1] for r in rows]
     targets = [encode(r["reference"], vocab, target_max, target=True) for r in rows]
+    source_extended, target_extended, oov_lists = [], [], []
+    if pointer:
+        for row, source_ids, target_ids in zip(rows, sources, targets):
+            oov = []
+            ext_source = []
+            for token in tokenize(row["source"])[:source_max]:
+                base = vocab.get(token)
+                if base is None:
+                    if token not in oov:
+                        oov.append(token)
+                    ext_source.append(len(vocab) + oov.index(token))
+                else:
+                    ext_source.append(base)
+            ext_target = [2]
+            for token in tokenize(row["reference"])[:target_max - 2]:
+                ext_target.append(vocab.get(token, len(vocab) + oov.index(token)
+                                            if token in oov else 1))
+            ext_target.append(3)
+            source_extended.append(ext_source or [1])
+            target_extended.append(ext_target)
+            oov_lists.append(oov)
     sl = torch.tensor([len(x) for x in sources])
-    tl = max(map(len, targets))
+    active_targets = target_extended if pointer else targets
+    tl = max(map(len, active_targets))
     src = torch.zeros((len(rows), int(sl.max())), dtype=torch.long)
     tgt = torch.zeros((len(rows), tl), dtype=torch.long)
+    src_ext = torch.zeros_like(src) if pointer else None
     for i, (s, t) in enumerate(zip(sources, targets)):
         src[i, :len(s)] = torch.tensor(s)
-        tgt[i, :len(t)] = torch.tensor(t)
-    return src, sl, tgt
+        actual_target = target_extended[i] if pointer else t
+        tgt[i, :len(actual_target)] = torch.tensor(actual_target)
+        if pointer:
+            src_ext[i, :len(source_extended[i])] = torch.tensor(source_extended[i])
+    return (src, src_ext, sl, tgt, oov_lists) if pointer else (src, sl, tgt)
 
 
 def train_lstm(dataset="cnn_dailymail", root=Path("."), epochs=20, train_records=30000,
                batch_size=128, source_max=400, target_max=64, embedding=256,
                hidden=256, dropout=0.3, lr=2e-3, patience=3, min_delta=1e-3,
-               coverage_lambda=1.0, seed=42, device_name="cuda"):
+               coverage_lambda=1.0, seed=42, device_name="cuda", model_type="lstm"):
     torch.manual_seed(seed)
     device = select_device(device_name)
     print(f"Training device: {device}" +
@@ -180,23 +259,25 @@ def train_lstm(dataset="cnn_dailymail", root=Path("."), epochs=20, train_records
     if train_records and train_records < source_train_count:
         selected = sorted(random.Random(seed).sample(range(source_train_count), train_records))
         train = [train[i] for i in selected]
-    subset_path = root / "artifacts" / "runs" / dataset / "lstm" / "training_subset.json"
+    run_name = "pointer_generator" if model_type == "pointer" else "lstm"
+    subset_path = root / "artifacts" / "runs" / dataset / run_name / "training_subset.json"
     subset_path.parent.mkdir(parents=True, exist_ok=True)
     subset_path.write_text(json.dumps({"seed": seed, "selected_count": len(train),
                                       "source_training_count": source_train_count,
                                       "ids": [r["id"] for r in train]}), encoding="utf-8")
     vocab = make_vocab(train, max_vocab=30000)
-    model = AttentionLSTM(len(vocab), embedding, hidden, dropout).to(device)
+    model_class = PointerGeneratorLSTM if model_type == "pointer" else AttentionLSTM
+    model = model_class(len(vocab), embedding, hidden, dropout).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-    criterion = nn.CrossEntropyLoss(ignore_index=0)
-    output = root / "artifacts" / "runs" / dataset / "lstm"
+    criterion = nn.NLLLoss(ignore_index=0) if model_type == "pointer" else nn.CrossEntropyLoss(ignore_index=0)
+    output = root / "artifacts" / "runs" / dataset / run_name
     output.mkdir(parents=True, exist_ok=True)
     with (output / "vocab.json").open("w", encoding="utf-8") as f:
         json.dump(vocab, f, ensure_ascii=False)
     config = {"dataset": dataset, "seed": seed, "max_vocab": len(vocab),
               "source_max": source_max, "target_max": target_max, "embedding": embedding,
               "hidden": hidden, "dropout": dropout, "batch_size": batch_size, "lr": lr,
-              "device": str(device), "min_delta": min_delta,
+              "device": str(device), "model_type": model_type, "min_delta": min_delta,
               "coverage_lambda": coverage_lambda}
     best, stale = float("inf"), 0
     history = []
@@ -210,11 +291,21 @@ def train_lstm(dataset="cnn_dailymail", root=Path("."), epochs=20, train_records
                           desc=f"Epoch {epoch}/{epochs} train", unit="batch", leave=False)
         for start in starts:
             rows = [train[i] for i in order[start:start + batch_size]]
-            src, lengths, tgt = batchify(rows, vocab, source_max, target_max)
+            batch = batchify(rows, vocab, source_max, target_max, pointer=model_type == "pointer")
+            if model_type == "pointer":
+                src, src_ext, lengths, tgt, oov = batch
+                output_size = len(vocab) + max(map(len, oov), default=0)
+            else:
+                src, lengths, tgt = batch
             src, lengths, tgt = src.to(device), lengths.to(device), tgt.to(device)
             optimizer.zero_grad(set_to_none=True)
-            logits, coverage_loss = model(src, lengths, tgt)
-            cross_entropy = criterion(logits.reshape(-1, logits.shape[-1]), tgt[:, 1:].reshape(-1))
+            if model_type == "pointer":
+                distribution, coverage_loss = model(src, src_ext.to(device), lengths, tgt, output_size)
+                cross_entropy = criterion(distribution[:, :, :].clamp_min(1e-12).log().reshape(-1, output_size),
+                                          tgt[:, 1:].reshape(-1))
+            else:
+                logits, coverage_loss = model(src, lengths, tgt)
+                cross_entropy = criterion(logits.reshape(-1, logits.shape[-1]), tgt[:, 1:].reshape(-1))
             loss = cross_entropy + coverage_lambda * coverage_loss
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -231,10 +322,20 @@ def train_lstm(dataset="cnn_dailymail", root=Path("."), epochs=20, train_records
                               desc=f"Epoch {epoch}/{epochs} validation", unit="batch", leave=False)
             for start in starts:
                 rows = validation[start:start + batch_size]
-                src, lengths, tgt = batchify(rows, vocab, source_max, target_max)
+                batch = batchify(rows, vocab, source_max, target_max, pointer=model_type == "pointer")
+                if model_type == "pointer":
+                    src, src_ext, lengths, tgt, oov = batch
+                    output_size = len(vocab) + max(map(len, oov), default=0)
+                else:
+                    src, lengths, tgt = batch
                 src, lengths, tgt = src.to(device), lengths.to(device), tgt.to(device)
-                logits, coverage_loss = model(src, lengths, tgt)
-                cross_entropy = criterion(logits.reshape(-1, logits.shape[-1]), tgt[:, 1:].reshape(-1))
+                if model_type == "pointer":
+                    distribution, coverage_loss = model(src, src_ext.to(device), lengths, tgt, output_size)
+                    cross_entropy = criterion(distribution.clamp_min(1e-12).log().reshape(-1, output_size),
+                                              tgt[:, 1:].reshape(-1))
+                else:
+                    logits, coverage_loss = model(src, lengths, tgt)
+                    cross_entropy = criterion(logits.reshape(-1, logits.shape[-1]), tgt[:, 1:].reshape(-1))
                 loss = cross_entropy + coverage_lambda * coverage_loss
                 total += loss.item() * len(rows)
                 count += len(rows)
@@ -297,10 +398,11 @@ def predict_lstm(dataset, split, root=Path("."), batch_size=32, device_name="cud
 
 @torch.inference_mode()
 def load_lstm_checkpoint(dataset="cnn_dailymail", root=Path("."), device_name="cuda",
-                         checkpoint_name="final.pt"):
+                         checkpoint_name="final.pt", model_type="lstm"):
     """Load a saved model once for repeated interactive inference."""
     device = select_device(device_name)
-    checkpoint_path = root / "artifacts" / "runs" / dataset / "lstm" / checkpoint_name
+    run_name = "pointer_generator" if model_type == "pointer" else "lstm"
+    checkpoint_path = root / "artifacts" / "runs" / dataset / run_name / checkpoint_name
     if not checkpoint_path.exists():
         if checkpoint_name == "final.pt":
             checkpoint_path = checkpoint_path.with_name("best.pt")
@@ -309,7 +411,8 @@ def load_lstm_checkpoint(dataset="cnn_dailymail", root=Path("."), device_name="c
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
     config, vocab = checkpoint["config"], checkpoint["vocab"]
     inverse_vocab = {i: token for token, i in vocab.items()}
-    model = AttentionLSTM(len(vocab), config["embedding"], config["hidden"], config["dropout"]).to(device)
+    model_class = PointerGeneratorLSTM if config.get("model_type") == "pointer" else AttentionLSTM
+    model = model_class(len(vocab), config["embedding"], config["hidden"], config["dropout"]).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
     return model, vocab, config, device, checkpoint
@@ -318,6 +421,30 @@ def load_lstm_checkpoint(dataset="cnn_dailymail", root=Path("."), device_name="c
 @torch.inference_mode()
 def summarize_with_model(text, model, vocab, config, device):
     inverse_vocab = {index: token for token, index in vocab.items()}
+    if config.get("model_type") == "pointer":
+        source_tokens = tokenize(text)[:config["source_max"]]
+        oov = []
+        ext_ids = []
+        base_ids = []
+        for token in source_tokens:
+            base_ids.append(vocab.get(token, 1))
+            if token in vocab:
+                ext_ids.append(vocab[token])
+            else:
+                if token not in oov:
+                    oov.append(token)
+                ext_ids.append(len(vocab) + oov.index(token))
+        if not base_ids:
+            base_ids, ext_ids = [1], [1]
+        src = torch.tensor([base_ids], dtype=torch.long, device=device)
+        src_ext = torch.tensor([ext_ids], dtype=torch.long, device=device)
+        generated = model.generate_pointer(
+            src, src_ext, torch.tensor([len(base_ids)], device=device),
+            config["target_max"], len(vocab) + len(oov))[0].tolist()
+        return " ".join(
+            inverse_vocab.get(i, oov[i - len(vocab)] if i >= len(vocab) else UNK)
+            for i in generated if i not in (0, 2, 3)
+        )
     ids = encode(text, vocab, config["source_max"]) or [1]
     src = torch.tensor([ids], dtype=torch.long, device=device)
     generated = model.generate(src, torch.tensor([len(ids)], device=device),
@@ -332,10 +459,10 @@ def summarize_with_model(text, model, vocab, config, device):
 
 
 def summarize_lstm(text, dataset="cnn_dailymail", root=Path("."), device_name="cuda",
-                   checkpoint_name="final.pt"):
+                   checkpoint_name="final.pt", model_type="lstm"):
     """Generate one summary using a saved LSTM inference checkpoint."""
     model, vocab, config, device, _ = load_lstm_checkpoint(
-        dataset, root, device_name, checkpoint_name)
+        dataset, root, device_name, checkpoint_name, model_type)
     return summarize_with_model(text, model, vocab, config, device)
 
 
@@ -344,6 +471,7 @@ def main():
     parser.add_argument("--dataset", default="cnn_dailymail")
     parser.add_argument("--split", choices=("validation", "test"))
     parser.add_argument("--train-lstm", action="store_true")
+    parser.add_argument("--model", choices=("lstm", "pointer"), default="lstm")
     parser.add_argument("--predict-lstm", action="store_true")
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--train-records", type=int, default=30000,
@@ -355,7 +483,7 @@ def main():
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     args = parser.parse_args()
     if args.train_lstm:
-        print(f"Saved LSTM run to {train_lstm(args.dataset, train_records=args.train_records or None, batch_size=args.batch_size, epochs=args.epochs, source_max=args.source_max, target_max=args.target_max, patience=args.patience, device_name=args.device)}")
+        print(f"Saved run to {train_lstm(args.dataset, train_records=args.train_records or None, batch_size=args.batch_size, epochs=args.epochs, source_max=args.source_max, target_max=args.target_max, patience=args.patience, device_name=args.device, model_type=args.model)}")
     elif args.predict_lstm and args.split:
         output, count = predict_lstm(args.dataset, args.split)
         print(f"Wrote {count} LSTM predictions to {output}")

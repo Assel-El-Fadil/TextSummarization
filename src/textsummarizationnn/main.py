@@ -37,14 +37,16 @@ def plot_history(history_path, output_path, show=True):
     return output_path
 
 
-def show_validation_example(dataset, index, root=Path("."), device_name="cuda", vocab=None):
+def show_validation_example(dataset, index, root=Path("."), device_name="cuda", vocab=None,
+                            model_type="lstm"):
     records = load_split(dataset, "validation", root)
     if not records:
         raise ValueError("The validation split is empty")
     if index < 0 or index >= len(records):
         raise IndexError(f"Validation index must be between 0 and {len(records) - 1}")
     row = records[index]
-    prediction = summarize_lstm(row["source"], dataset, root, device_name=device_name)
+    prediction = summarize_lstm(row["source"], dataset, root, device_name=device_name,
+                                model_type=model_type)
     source_tokens = tokenize(row["source"])
     unseen = sum(token not in vocab for token in source_tokens) if vocab else 0
     unseen_rate = unseen / max(len(source_tokens), 1)
@@ -58,11 +60,13 @@ def show_validation_example(dataset, index, root=Path("."), device_name="cuda", 
     return row, prediction
 
 
-def validation_review_loop(dataset, initial_index=1, root=Path("."), device_name="cuda"):
+def validation_review_loop(dataset, initial_index=1, root=Path("."), device_name="cuda",
+                           model_type="lstm"):
     records = load_split(dataset, "validation", root)
-    vocab_path = root / "artifacts" / "runs" / dataset / "lstm" / "vocab.json"
+    run_name = "pointer_generator" if model_type == "pointer" else "lstm"
+    vocab_path = root / "artifacts" / "runs" / dataset / run_name / "vocab.json"
     vocab = json.loads(vocab_path.read_text(encoding="utf-8"))
-    show_validation_example(dataset, initial_index - 1, root, device_name, vocab)
+    show_validation_example(dataset, initial_index - 1, root, device_name, vocab, model_type)
     while True:
         try:
             answer = input(f"Validation example index (1-{len(records)}, 0 to quit): ").strip()
@@ -80,12 +84,13 @@ def validation_review_loop(dataset, initial_index=1, root=Path("."), device_name
         if not 1 <= index <= len(records):
             print(f"Index must be between 1 and {len(records)}.")
             continue
-        show_validation_example(dataset, index - 1, root, device_name, vocab)
+        show_validation_example(dataset, index - 1, root, device_name, vocab, model_type)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", default="cnn_dailymail")
+    parser.add_argument("--model", choices=("lstm", "pointer"), default="lstm")
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--train-records", type=int, default=30000,
                         help="Seeded subset from the full train split. Use 0 for all records.")
@@ -100,17 +105,19 @@ def main():
                         help="Training and example inference device. CUDA is required by default.")
     args = parser.parse_args()
 
-    run_dir = Path("artifacts") / "runs" / args.dataset / "lstm"
+    run_name = "pointer_generator" if args.model == "pointer" else "lstm"
+    run_dir = Path("artifacts") / "runs" / args.dataset / run_name
     device = select_device(args.device)
     print(f"Using {device}" + (f" ({torch.cuda.get_device_name(device)})" if device.type == "cuda" else ""))
     train_lstm(args.dataset, epochs=args.epochs, train_records=args.train_records or None,
                batch_size=args.batch_size,
                source_max=args.source_max, target_max=args.target_max, patience=args.patience,
-               device_name=args.device)
+               device_name=args.device, model_type=args.model)
     chart = plot_history(run_dir / "history.json", run_dir / "learning_curves.png",
                          show=not args.no_show)
     print(f"Learning curves saved to {chart}")
-    validation_review_loop(args.dataset, args.example_index, device_name=args.device)
+    validation_review_loop(args.dataset, args.example_index, device_name=args.device,
+                           model_type=args.model)
 
 
 if __name__ == "__main__":

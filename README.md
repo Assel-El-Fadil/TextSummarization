@@ -154,6 +154,24 @@ uv run --locked python -m textsummarizationnn.data --dataset cnn_dailymail --par
 
 The loader uses all rows in each downloaded partition as provided. The three train shards are the training split, the validation parquet is validation, and the test parquet is test. No resampling or repartitioning occurs. Empty rows are reported and skipped. The manifest records the source filenames and retained counts. Keep the large source files local because `data/` is excluded from Git.
 
+## Pointer-generator experiment
+
+The original attention LSTM remains available with `--model lstm`. Train the pointer-generator separately with the same data subset and settings:
+
+```bash
+uv run --locked textsummarizationnn --dataset cnn_dailymail --model pointer --train-records 30000 --batch-size 128 --source-max 400
+```
+
+Its checkpoints and vocabulary are stored under `artifacts/runs/cnn_dailymail/pointer_generator/`, separate from the baseline. To inspect the pointer-generator during or after training, use the same validation review entry point with `--model pointer`. See [MODEL_ARCHITECTURE.md](MODEL_ARCHITECTURE.md) for layer dimensions, coverage behavior, and the diagram.
+
+To interactively inspect the latest completed pointer-generator epoch on validation:
+
+```bash
+uv run --locked python test_latest_pointer.py
+```
+
+It displays validation example 1 first, then accepts one-based indices until 0 is entered. It loads the checkpoint once, so inspecting several examples does not reload the model each time.
+
 To inspect summaries from the latest fully completed LSTM epoch while training continues, run:
 
 ```bash

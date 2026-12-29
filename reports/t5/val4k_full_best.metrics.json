@@ -1,0 +1,42 @@
+{
+  "dataset": "cnn_dailymail",
+  "split": "validation",
+  "is_partial": true,
+  "count": 4000,
+  "split_count": 13368,
+  "checkpoint": "artifacts\\runs\\cnn_dailymail\\t5\\lr3e4_full_ep3\\best",
+  "output": "artifacts\\runs\\cnn_dailymail\\t5_partial\\val4k_full_best.jsonl",
+  "generation_settings": {
+    "prefix": "summarize: ",
+    "max_source_length": 512,
+    "max_new_tokens": 128,
+    "num_beams": 4,
+    "do_sample": false,
+    "length_penalty": 1.0,
+    "no_repeat_ngram_size": 0
+  },
+  "rouge_settings": {
+    "metrics": [
+      "rouge1",
+      "rouge2",
+      "rougeL"
+    ],
+    "use_stemmer": true,
+    "scale": "0-100"
+  },
+  "rouge1": 41.95862599771381,
+  "rouge2": 19.34280405363754,
+  "rougeL": 29.144097835544503,
+  "source_truncation": {
+    "count": 4000,
+    "truncated": 3312,
+    "truncation_rate": 0.828,
+    "mean_tokens_before_truncation": 974.03575,
+    "max_tokens_before_truncation": 2669
+  },
+  "elapsed_seconds": 605.32,
+  "ms_per_example": 151.33,
+  "examples_per_sec": 6.61,
+  "device": "cuda",
+  "precision": "torch.bfloat16"
+}
